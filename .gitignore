@@ -1,0 +1,12 @@
+build/
+dist/
+release/
+*.pur
+*.jks
+*.keystore
+*.p12
+local.properties
+.gradle/
+deps/
+*.apk
+*.idsig

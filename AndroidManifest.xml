@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ink.purview" android:versionCode="14" android:versionName="1.9.1">
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+ <application android:label="PureRef Look" android:allowBackup="false" android:icon="@drawable/launcher" android:theme="@android:style/Theme.Material.NoActionBar" android:hardwareAccelerated="true" android:usesCleartextTraffic="false">
+  <activity android:name=".Main" android:exported="true" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+   <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/>
+    <data android:scheme="content" android:host="*" android:mimeType="*/*" android:pathPattern=".*\\.pur"/>
+    <data android:pathPattern=".*\\..*\\.pur"/>
+    <data android:pathPattern=".*\\.PUR"/>
+   </intent-filter>
+   <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content" android:mimeType="application/x-pureref"/></intent-filter>
+  </activity>
+ </application>
+</manifest>
