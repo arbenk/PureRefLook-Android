@@ -37,6 +37,20 @@ public class RemoteTest {
         if(!r.text("/note.txt",1024).equals("中文"))throw new AssertionError("text");
         if(!Remote.compare(stamp,stamp.size,stamp.time).equals("same"))throw new AssertionError();
         if(blocks<(expected.length/32768)-4)throw new AssertionError("poor reuse");
+        expected[17]^=1;Files.write(f.toPath(),expected);
+        long[] progress={0,0};
+        int shared=r.upload(path,f,n->{
+            if(n<progress[0]||n>expected.length)throw new AssertionError("upload progress");
+            progress[0]=n;progress[1]++;
+        });
+        if(progress[0]!=expected.length||progress[1]<2)throw new AssertionError("upload completion");
+        if(shared<2||!Arrays.equals(expected,Files.readAllBytes(Paths.get("example"+path))))throw new AssertionError("upload "+shared);
+        String checksum=Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(expected));
+        if(!checksum.equals(r.hash(path,r.stat(path),prev)))throw new AssertionError("remote hash");
+        String created="/created-"+args[2]+".pur";
+        r.upload(created,f);
+        if(!checksum.equals(r.hash(created,r.stat(created),f)))throw new AssertionError("new file");
+        System.out.println("Upload reused "+shared);
         System.out.println("PASS "+args[2]+" bytes="+expected.length+" delta blocks="+blocks);
     }
  }

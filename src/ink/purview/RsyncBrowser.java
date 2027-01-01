@@ -257,7 +257,6 @@ final class RsyncBrowser {
             }catch(Exception e){
                 post(token,()->{
                     if(directory==null&&!path.equals("/")){
-                        Toast.makeText(main,"上次目录不可用，正在打开模块根目录",Toast.LENGTH_SHORT).show();
                         list("/");return;
                     }
                     busy=false;screen("目录不可用");
@@ -271,7 +270,7 @@ final class RsyncBrowser {
             }
         });
     }
-    static ConnectionProfile source(Main host,String account){
+    static ConnectionProfile source(Context host,String account){
         SharedPreferences prefs=host.getSharedPreferences("rsyncSources",Context.MODE_PRIVATE);
         for(Map.Entry<String,?> entry:prefs.getAll().entrySet()){
             if(!entry.getKey().startsWith("source."))continue;
@@ -282,7 +281,9 @@ final class RsyncBrowser {
         }
         return null;
     }
-    void sync(){
+    void sync(String only){
+        long started=SystemClock.uptimeMillis();
+        boolean uploadOnPull=main.prefs.getBoolean("pullUpload",false);
         syncing=true;form=false;
         int token=++generation;
         boolean auto=main.prefs.getBoolean("autoDownload",false);
@@ -293,10 +294,22 @@ final class RsyncBrowser {
                 Map<String,ConnectionProfile> byAccount=new HashMap<>();
                 for(ConnectionProfile profile:sources.values())byAccount.put(profile.id(),profile);
                 List<Runnable> updates=new ArrayList<>();
+                boolean delayed=false;
                 Map<String,List<JSONObject>> groups=new LinkedHashMap<>();
                 for(JSONObject item:main.offline.entries()){
+                    if(stopped)return;
+                    if(only!=null&&!only.equals(item.optString("uri")))continue;
                     String src=item.optString("account");
                     if(pending.contains(item.optString("uri"))||!src.startsWith("rsync://"))continue;
+                    if(item.optBoolean("pending")){
+                        if(item.optBoolean("replace")){
+                            updates.add(()->main.downloads.add(src,item.optString("path"),item.optLong("remoteSize")));
+                        }else if(only!=null||uploadOnPull)try(Remote upload=new Remote()){
+                            main.offline.push(main,item,upload);
+                        }catch(Exception failure){delayed=true;UploadJob.schedule(main);}
+                        continue;
+                    }
+                    if(only!=null)continue;
                     String dir=parent(item.getString("path"));
                     groups.computeIfAbsent(Offline.key(src,dir),k->new ArrayList<>()).add(item);
                 }
@@ -322,9 +335,15 @@ final class RsyncBrowser {
                         }
                     }
                 }
+                boolean retry=delayed;
+                if(only==null&&!groups.isEmpty()){
+                    long remaining=350-(SystemClock.uptimeMillis()-started);
+                    if(remaining>0)Thread.sleep(remaining);
+                }
                 post(token,()->{
+                    if(retry)Toast.makeText(main,"上传未完成，将联网重试。请检查连接源和写入权限。",Toast.LENGTH_LONG).show();
                     for(Runnable update:updates)update.run();
-                    main.finishSync(null);
+                    main.finishSync(null);main.promptConflict();
                 });
             }catch(Exception|OutOfMemoryError error){
                 post(token,()->main.finishSync(error instanceof IOException&&error.getMessage()!=null?error.getMessage():"请检查连接源、文件格式和剩余空间。"));

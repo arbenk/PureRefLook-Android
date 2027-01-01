@@ -77,9 +77,10 @@ final class Downloads {
                 client.connect(profile);
                 Offline cache=main.offline;
                 JSONObject old=cache.get(account,path);
+                if(old!=null&&old.optBoolean("pending")&&!old.optBoolean("replace"))throw new IOException("有待上传的修改，请先下拉同步");
                 Remote.Stamp stamp=client.stat(path);
                 if(stamp==null)throw new IOException("远程文件已删除");
-                if(old!=null&&cache.file(old).isFile()&&"same".equals(Offline.state(old,stamp))){
+                if(old!=null&&!old.optBoolean("replace")&&cache.file(old).isFile()&&"same".equals(Offline.state(old,stamp))){
                     if(!active.compareAndSet(client,saving))return;
                     committing=true;
                     cache.mark(old,"same");
@@ -93,10 +94,10 @@ final class Downloads {
                         Math.max(retained,n),stamp.size),basis!=null&&basis.isFile()?basis:null);
                     if(active.get()!=client)return;
                     raw=false;
-                    try(Scene scene=Scene.prepare(null,file,label->{})){
+                    try(Scene scene=Scene.cached(file,main.getCacheDir())){
                         if(!active.compareAndSet(client,saving))return;
                         committing=true;
-                        cache.save(account,path,stamp,scene,true);
+                        cache.save(account,path,stamp,scene,file,true);
                         file=null;
                     }
                 }
@@ -105,10 +106,11 @@ final class Downloads {
                     jobs.remove(key);render=null;main.downloadFinished();
                 });
             }catch(Exception|OutOfMemoryError error){
+                String failure=raw?"下载失败 · 点圆环重试":committing?"缓存失败 · 点圆环重试":"画布解析失败 · 点圆环重试";
                 Remote expected=committing?saving:client;
                 main.runOnUiThread(()->{
                     if(active.compareAndSet(expected,null)){
-                        state="下载失败 · 点圆环重试";draw();
+                        state=failure;draw();
                     }
                 });
             }finally{

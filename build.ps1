@@ -9,7 +9,7 @@ function RunChecked([string]$program,[string[]]$params){
 }
 New-Item -ItemType Directory -Force build/classes,build/dex,dist|Out-Null
 RunChecked "$tools/aapt2.exe" @('compile','--dir','res','-o','build/resources.zip')
-RunChecked "$tools/aapt2.exe" @('link','--manifest','AndroidManifest.xml','-I',$jar,'--java','build','-o','build/base.apk','build/resources.zip')
+RunChecked "$tools/aapt2.exe" @('link','--custom-package','ink.purview','-A','assets','--manifest','AndroidManifest.xml','-I',$jar,'--java','build','-o','build/base.apk','build/resources.zip')
 $classDir=Join-Path $PSScriptRoot 'build/classes/ink/purview'
 if(Test-Path -LiteralPath $classDir){Get-ChildItem -LiteralPath $classDir -File -Filter '*.class' | ForEach-Object {Remove-Item -LiteralPath $_.FullName}}
 $src=@(Get-ChildItem src/ink/purview/*.java|ForEach-Object FullName)

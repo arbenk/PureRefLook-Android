@@ -7,7 +7,7 @@ import java.security.MessageDigest;
 import java.util.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-// Read-only rsync daemon client. Each request owns a fresh protocol-30 session.
+// Rsync daemon client. Each request owns a fresh protocol-30 session.
 final class Remote implements Closeable {
     static final class Entry {
         final String name;final long size,time;final boolean directory;
@@ -87,7 +87,8 @@ final class Remote implements Closeable {
         boolean seedFirst,authenticated;
         public void close()throws IOException{socket.close();}
         void send(byte[] b)throws IOException{put(out,0x07000000|b.length);out.write(b);out.flush();}
-        void start(String path)throws Exception{
+        void start(String path)throws Exception{start(path,false);}
+        void start(String path,boolean upload)throws Exception{
             ConnectionProfile p=source;
             check(valid(p.module)&&!p.module.startsWith("#")&&!p.user.matches("(?s).*[\\s\\p{Cntrl}].*"));
             check(path.startsWith("/")&&!path.contains("//")&&path.indexOf(0)<0);
@@ -116,10 +117,10 @@ final class Remote implements Closeable {
                 }
             }
             String escaped=path.replace("\\","\\\\").replace("*","\\*").replace("?","\\?").replace("[","\\[");
-            out.write(("--server\0--sender\0-de.LsfC\0.\0"+p.module+escaped+"\0\0").getBytes(UTF_8));out.flush();
+            out.write(("--server\0"+(upload?"-Ie.LsfC\0":"--sender\0-de.LsfC\0")+".\0"+p.module+(upload?path:escaped)+"\0\0").getBytes(UTF_8));out.flush();
             int flags=raw.readUnsignedByte();check((flags&129)==0);
             seedFirst=(flags&32)!=0;raw.readFully(seed);
-            in=new DataInputStream(new Frames(raw));send(new byte[4]);
+            in=new DataInputStream(new Frames(raw));if(!upload)send(new byte[4]);
         }
         List<Entry> files()throws Exception{
             ArrayList<Entry> result=new ArrayList<>();
@@ -149,6 +150,58 @@ final class Remote implements Closeable {
             send(new byte[]{0,0});check(in.readUnsignedByte()==0&&in.readUnsignedByte()==0);
             for(int i=0;i<5;i++)number(in,3);
             send(new byte[]{0});
+        }
+        void uploadFile(String path,File file,Meter meter)throws Exception{
+            byte[] name=path.substring(path.lastIndexOf('/')+1).getBytes(UTF_8);
+            check(name.length>0&&name.length<=255);
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            DataOutputStream data=new DataOutputStream(bytes);
+            data.writeByte(1);data.writeByte(name.length);data.write(name);
+            numberOut(data,file.length(),3);numberOut(data,System.currentTimeMillis()/1000,4);
+            put(data,0100644);data.writeByte(0);
+            send(bytes.toByteArray());bytes.reset();
+            check(in.readUnsignedByte()==1);
+            int attr=Short.toUnsignedInt(Short.reverseBytes(in.readShort()));
+            check((attr&32768)!=0);
+            int count=le(in),block=le(in),sum=le(in),rem=le(in);
+            check(count>=0&&count<=2000000&&block>=0&&block<=131072&&sum>=0&&sum<=16
+                &&rem>=0&&rem<=block&&(count==0||block>0&&sum>=2));
+            byte[] signatures=new byte[count*(4+sum)];
+            in.readFully(signatures);check(in.readUnsignedByte()==0);
+            data.writeByte(1);data.writeShort(Short.reverseBytes((short)attr));
+            put(data,count);put(data,block);put(data,sum);put(data,rem);
+            // SQLite writes normally retain block offsets. Compare at the same offset.
+            MessageDigest full=MessageDigest.getInstance("MD5"),part=MessageDigest.getInstance("MD5");
+            byte[] buf=new byte[count==0?32768:block];
+            try(DataInputStream src=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
+                long length=file.length(),left=length;
+                for(int i=0;left>0;i++){
+                    int n=(int)Math.min(left,buf.length);src.readFully(buf,0,n);left-=n;
+                    full.update(buf,0,n);
+                    boolean match=i<count&&n==(i==count-1&&rem!=0?rem:block);
+                    if(match){
+                        int a=0,b=0,k=i*(4+sum);
+                        for(int j=0;j<n;j++){a+=buf[j];b+=a;}
+                        int weak=(a&65535)|(b<<16);
+                        for(int j=0;j<4;j++)match&=signatures[k++]==(byte)(weak>>>(8*j));
+                        if(match){
+                            if(seedFirst)part.update(seed);
+                            part.update(buf,0,n);if(!seedFirst)part.update(seed);
+                            byte[] hash=part.digest();
+                            for(int j=0;j<sum;j++)match&=signatures[k++]==hash[j];
+                        }
+                    }
+                    if(match){put(data,-1-i);reused++;}
+                    else for(int j=0;j<n;j+=32768){
+                        int len=Math.min(n-j,32768);put(data,len);data.write(buf,j,len);
+                    }
+                    if(bytes.size()>=65536){send(bytes.toByteArray());bytes.reset();}
+                    if((i&63)==0||left==0)meter.progress(length-left);
+                }
+            }
+            put(data,0);data.write(full.digest());data.writeByte(0);send(bytes.toByteArray());
+            check(in.readUnsignedByte()==0&&in.readUnsignedByte()==0);
+            send(new byte[2]);check(in.readUnsignedByte()==0);
         }
         int reused;
         void transfer(Entry entry,OutputStream dest,RandomAccessFile basis,Meter meter)throws Exception{
@@ -193,6 +246,18 @@ final class Remote implements Closeable {
             finish();
         }
     }
+    static void numberOut(DataOutputStream out,long value,int min)throws IOException{
+        int extra=0,n=min-1;
+        while((value>>>(8*n))>=(128>>extra)){extra++;n++;check(n<8);}
+        out.writeByte((256-(256>>extra))|(int)(value>>>(8*n)));
+        for(int i=0;i<n;i++)out.writeByte((int)(value>>>(8*i)));
+    }
+    int upload(String path,File file)throws Exception{return upload(path,file,n->{});}
+    synchronized int upload(String path,File file,Meter meter)throws Exception{
+        try(Session session=new Session()){
+            session.start(path,true);session.uploadFile(path,file,meter);return session.reused;
+        }
+    }
     synchronized List<Entry> list(String path)throws Exception{
         try(Session s=new Session()){
             s.start(path.endsWith("/")?path:path+"/");
@@ -211,6 +276,20 @@ final class Remote implements Closeable {
         int cut=path.lastIndexOf('/');
         for(Entry e:list(cut==0?"/":path.substring(0,cut)))if(!e.directory&&e.name.equals(path.substring(cut+1)))return new Stamp(e.size,e.time);
         return null;
+    }
+    String hash(String path,Stamp stamp,File basis)throws Exception{return hash(path,stamp,basis,n->{});}
+    synchronized String hash(String path,Stamp stamp,File basis,Meter meter)throws Exception{
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");
+        try(Session session=new Session();RandomAccessFile previous=new RandomAccessFile(basis,"r")){
+            session.start(path);
+            Entry entry=single(session.files(),path);
+            check(stamp.matches(entry.size,entry.time));
+            session.transfer(entry,new OutputStream(){
+                public void write(int b){digest.update((byte)b);}
+                public void write(byte[] data,int offset,int length){digest.update(data,offset,length);}
+            },previous,meter);
+        }
+        return Base64.getEncoder().encodeToString(digest.digest());
     }
     synchronized int download(String path,File dest,Stamp before,Meter meter,File previous)throws Exception{
         try(Session s=new Session();OutputStream out=new BufferedOutputStream(new FileOutputStream(dest),262144);

@@ -27,7 +27,7 @@ final class LocalBrowser {
     }
     void choose(){
         Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         if(tree!=null&&!trail.isEmpty())pick.putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUriUsingTree(tree,trail.get(trail.size()-1)));
         try{m.startActivityForResult(pick,11);}catch(ActivityNotFoundException e){m.alert("系统不支持选择文件夹");}
     }
@@ -70,7 +70,8 @@ final class LocalBrowser {
                     trail=target;
                     if(m.resumeLocation()){
                         try{
-                            m.getContentResolver().takePersistableUriPermission(root,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            try{m.getContentResolver().takePersistableUriPermission(root,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);}
+                            catch(SecurityException readOnly){m.getContentResolver().takePersistableUriPermission(root,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
                             String old=prefs.getString("tree",null);
                             prefs.edit().putString("tree",root.toString()).putString("trail",new JSONArray(trail).toString()).apply();
                             if(old!=null&&!old.equals(root.toString()))m.releaseUnused(Uri.parse(old),m.history());

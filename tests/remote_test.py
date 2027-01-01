@@ -1,6 +1,6 @@
 import os,subprocess as sp,socket,threading,tempfile,pathlib
 base=pathlib.Path.cwd()
-exe=next(base.glob('tools/*/tools/cygwin64/rsync.exe'))
+exe=pathlib.Path(os.environ.get('RSYNC_EXE','tools/rsync.exe'))
 def serve(sock,root):
  while True:
   try:conn,_=sock.accept()
@@ -28,8 +28,8 @@ with tempfile.TemporaryDirectory() as tmp,socket.socket() as sock:
  (dest/'note.txt').write_bytes('中文'.encode())
  path='/cygdrive/'+tmp[0].lower()+tmp[2:].replace(chr(92),'/')
  (root/'secrets').write_text('demo:test\n')
- (root/'rsyncd.conf').write_text('use chroot = no\n[demo]\npath = '+path+'/example\n[private]\npath = '+path+'/example\nauth users = demo\nstrict modes = no\nsecrets file = '+path+'/secrets\n')
+ (root/'rsyncd.conf').write_text('read only = no\nuse chroot = no\n[demo]\npath = '+path+'/example\n[private]\npath = '+path+'/example\nauth users = demo\nstrict modes = no\nsecrets file = '+path+'/secrets\n')
  sock.bind(('127.0.0.1',0));sock.listen()
  threading.Thread(target=serve,args=(sock,root),daemon=True).start()
  for module in ['demo','private']:
-  sp.run([base/'deps/java/bin/java.exe','-cp',str(base/'build/classes')+';'+str(base/'build/tests')+';'+str(base/'deps/sdk/platforms/android-35/android.jar'),'ink.purview.RemoteTest',str(sock.getsockname()[1]),'127.0.0.1',module],cwd=root,timeout=32,check=True)
+  sp.run([base/'deps/java/bin/java.exe','-cp',str(base/'build/tests')+';'+str(base/'deps/sdk/platforms/android-35/android.jar'),'ink.purview.RemoteTest',str(sock.getsockname()[1]),'127.0.0.1',module],cwd=root,timeout=32,check=True)
